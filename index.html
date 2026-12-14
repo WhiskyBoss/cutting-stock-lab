@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>裁切下料欄生成實驗室 — Cutting Stock Lab</title>
+<style>
+:root{--bg:#161006;--card:#241a0c;--card2:#1c1409;--ink:#f7ecd9;--muted:#c9b48f;--accent:#f59e0b;--accent2:#38bdf8;--good:#34d399;--bad:#fb7185;--line:#4a3719}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:radial-gradient(1100px 500px at 15% -10%,#92400e55,transparent),var(--bg);color:var(--ink);line-height:1.55}
+.wrap{max-width:1120px;margin:0 auto;padding:20px 16px 40px}
+.badge{display:inline-block;padding:3px 10px;border:1px solid var(--accent);color:var(--accent);border-radius:999px;font-size:.8rem;letter-spacing:.08em}
+h1{margin:.35em 0 .1em;font-size:clamp(1.5rem,4.5vw,2.3rem)}
+.sub{color:var(--muted);margin:.2em 0 1em}
+.grid{display:grid;grid-template-columns:1fr;gap:16px}
+@media(min-width:880px){.grid{grid-template-columns:350px 1fr}}
+.card{background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--line);border-radius:16px;padding:16px 18px;box-shadow:0 10px 30px #0006}
+.card h2{margin:.1em 0 .6em;font-size:1.05rem;color:var(--accent)}
+label.ctl{display:block;margin:12px 0 2px;font-size:.9rem;color:var(--muted)}
+label.ctl b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent);height:28px}
+select{width:100%;padding:10px;border-radius:10px;background:#120c04;color:var(--ink);border:1px solid var(--line);font-size:.95rem;min-height:44px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+button{flex:1 1 auto;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#38270f;color:var(--ink);font-size:.95rem;cursor:pointer;min-height:44px}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:#2a1a02;font-weight:700;border-color:transparent}
+canvas{width:100%;height:auto;display:block;background:#120c04;border:1px solid var(--line);border-radius:12px}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:12px}
+@media(min-width:640px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stat{background:#120c04;border:1px solid var(--line);border-radius:12px;padding:10px}
+.stat .k{font-size:.78rem;color:var(--muted)}
+.stat .v{font-size:1.15rem;font-weight:700;font-variant-numeric:tabular-nums}
+#status{margin-top:12px;padding:10px 12px;border-left:4px solid var(--accent);background:#120c04;border-radius:8px;font-size:.92rem}
+table{width:100%;border-collapse:collapse;font-size:.9rem;font-variant-numeric:tabular-nums}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}
+th{color:var(--muted);font-weight:600}
+th:first-child,td:first-child{text-align:left}
+.scroll{overflow-x:auto}
+#log{max-height:190px;overflow-y:auto;background:#120c04;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:.86rem;font-family:ui-monospace,Menlo,monospace;white-space:pre-wrap}
+code,.mono{font-family:ui-monospace,Menlo,monospace;background:#120c04;padding:1px 6px;border-radius:6px}
+.eq{text-align:center;padding:8px;background:#120c04;border-radius:10px;overflow-x:auto;white-space:nowrap}
+footer{margin-top:22px;color:var(--muted);font-size:.85rem;border-top:1px solid var(--line);padding-top:14px}
+.small{font-size:.86rem;color:var(--muted)}
+.legend{font-size:.85rem;color:var(--muted);margin-top:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<span class="badge">運籌最佳化 · 教學模型</span>
+<h1>裁切下料欄生成實驗室</h1>
+<p class="sub">Cutting Stock Lab — Gilmore–Gomory 欄生成（column generation）：主問題 LP 決定每種裁切圖樣用多少捲，對偶價格回饋給背包定價子問題，迭代產生能降低成本的新圖樣，直到沒有負 reduced cost 的圖樣為止。訂單為範例資料（示意）。</p>
+</header>
+
+<div class="grid">
+<section class="card" aria-label="控制面板">
+<h2>訂單設定（範例）</h2>
+<label class="ctl">範例情境</label>
+<select id="selPreset">
+<option value="classic">經典造紙例：捲長 100，四種規格</option>
+<option value="steel">鋼材下料：捲長 120，五種規格</option>
+<option value="small">小例子：捲長 10，兩種規格（可手算驗證）</option>
+<option value="tight">緊湊訂單：捲長 60，四種規格</option>
+</select>
+<label class="ctl">需求倍率（重設後生效）<b id="vScale">1.0×</b></label>
+<input type="range" id="rngScale" min="0.5" max="3" step="0.5" value="1">
+<div class="row">
+<button id="btnStep" class="primary">單步：定價一輪</button>
+<button id="btnRun">跑到最佳</button>
+</div>
+<div class="row">
+<button id="btnReset">↺ 重設</button>
+</div>
+<div id="status">就緒。初始圖樣為「單一規格塞滿一捲」，按單步開始欄生成。</div>
+<p class="small">主問題（LP 鬆弛）：<span class="mono">min Σxⱼ s.t. Ax ≥ d, x ≥ 0</span>，以其對偶形式 <span class="mono">max dᵀπ s.t. Aᵀπ ≤ 1, π ≥ 0</span> 用單形法求解，x 由最終 tableau 的鬆弛變數係數讀出。定價子問題是無界背包：<span class="mono">max Σπᵢaᵢ s.t. Σlᵢaᵢ ≤ L</span>，以動態規劃精確求解；若最佳值 &gt; 1（reduced cost 1 − Σπᵢaᵢ &lt; 0），該圖樣加入主問題。</p>
+</section>
+
+<section>
+<div class="card">
+<h2>訂單與對偶價格 π</h2>
+<div class="scroll"><table id="tblOrder">
+<thead><tr><th>規格</th><th>長度 lᵢ</th><th>需求 dᵢ</th><th>對偶價格 πᵢ</th><th>整數方案產量</th></tr></thead>
+<tbody></tbody>
+</table></div>
+<div class="stats">
+<div class="stat"><div class="k">欄生成輪次</div><div class="v" id="stIter">0</div></div>
+<div class="stat"><div class="k">圖樣數</div><div class="v" id="stPatterns">0</div></div>
+<div class="stat"><div class="k">LP 下界（捲）</div><div class="v" id="stLP">—</div></div>
+<div class="stat"><div class="k">最佳定價 Σπᵢaᵢ</div><div class="v" id="stPricing">—</div></div>
+<div class="stat"><div class="k">整數方案（捲）</div><div class="v" id="stInt">—</div></div>
+<div class="stat"><div class="k">下界 ⌈LP⌉</div><div class="v" id="stCeil">—</div></div>
+<div class="stat"><div class="k">整數間隙</div><div class="v" id="stGap">—</div></div>
+<div class="stat"><div class="k">廢料率（整數方案）</div><div class="v" id="stWaste">—</div></div>
+</div>
+</div>
+
+<div class="card" style="margin-top:16px">
+<h2>裁切圖樣（每列一捲，灰色為廢料）</h2>
+<canvas id="chartPatterns" width="720" height="340"></canvas>
+<div class="legend">圖樣依加入順序排列，右側標示 LP 用量 xⱼ 與整數方案用量 ⌈xⱼ⌉（示意圖，長度依比例）。</div>
+</div>
+
+<div class="card" style="margin-top:16px">
+<h2>迭代紀錄</h2>
+<div id="log"></div>
+</div>
+
+<div class="card" style="margin-top:16px">
+<h2>怎麼讀這個實驗</h2>
+<p class="small">裁切圖樣的總數隨規格種類組合爆炸，無法全部列舉。欄生成的巧妙之處：主問題只需要「目前用得到的」少數圖樣；對偶價格 πᵢ 可解讀為第 i 種規格的邊際價值——定價背包問「用這些價值衡量，有沒有一捲的切法值超過 1 捲的成本？」有，就把那種切法加入主問題重新最佳化；沒有，則證明目前 LP 已是全域最佳（所有未列舉圖樣的 reduced cost 都非負）。LP 鬆弛給出捲數下界；實務上再把 xⱼ 無條件進位得整數可行方案，本頁誠實標示兩者間隙——真正的整數最佳解需分支定價（branch-and-price），不在本教學模型範圍內。</p>
+</div>
+</section>
+</div>
+
+<footer>
+<p><strong>免責聲明：</strong>本網站為非營利教育用途的教學示範，訂單與規格均為範例資料（示意／教學模型），不代表任何真實生產訂單。整數方案為 LP 解無條件進位的啟發式結果，未必為整數最佳解；實際下料請以專業排程軟體與現場條件（刀口損耗、最小廢料等）為準。</p>
+</footer>
+</div>
+
+<script>
+"use strict";
+/* ============ core: simplex (dual form), knapsack pricing, column generation ============ */
+/* Solve max c^T pi  s.t. M pi <= b, pi >= 0  (b >= 0) by primal simplex on tableau.
+   Also returns primal x of  min b^T x s.t. M^T x >= c, x >= 0
+   read from slack coefficients in the final objective row. */
+function solveDualLP(c,M,b){
+  const n=c.length,m=b.length,N=n+m;
+  /* rows: m constraints + 1 objective; cols: pi(n) + slack(m) + rhs */
+  const T=[];
+  for(let i=0;i<m;i++){const row=new Array(N+1).fill(0);
+    for(let j=0;j<n;j++)row[j]=M[i][j];
+    row[n+i]=1;row[N]=b[i];T.push(row);}
+  const obj=new Array(N+1).fill(0);
+  for(let j=0;j<n;j++)obj[j]=-c[j];
+  T.push(obj);
+  const basis=[];for(let i=0;i<m;i++)basis.push(n+i);
+  let guard=0;
+  while(guard++<10000){
+    /* entering: most negative reduced cost, ties -> smallest index (Bland-ish) */
+    let enter=-1,best=-1e-11;
+    for(let j=0;j<N;j++){if(T[m][j]<best){best=T[m][j];enter=j;}}
+    if(enter<0)break;
+    /* leaving: min ratio, ties -> smallest basis index */
+    let leave=-1,bestRatio=Infinity;
+    for(let i=0;i<m;i++){const a=T[i][enter];
+      if(a>1e-12){const r=T[i][N]/a;
+        if(r<bestRatio-1e-12||(Math.abs(r-bestRatio)<=1e-12&&leave>=0&&basis[i]<basis[leave])){
+          bestRatio=r;leave=i;}}}
+    if(leave<0)throw new Error("LP unbounded");
+    const piv=T[leave][enter];
+    for(let j=0;j<=N;j++)T[leave][j]/=piv;
+    for(let i=0;i<=m;i++){if(i===leave)continue;const f=T[i][enter];
+      if(f!==0)for(let j=0;j<=N;j++)T[i][j]-=f*T[leave][j];}
+    basis[leave]=enter;
+  }
+  const pi=new Array(n).fill(0);
+  for(let i=0;i<m;i++)if(basis[i]<n)pi[basis[i]]=T[i][N];
+  const x=new Array(m);
+  for(let i=0;i<m;i++)x[i]=Math.max(0,T[m][n+i]);
+  return {pi:pi,x:x,obj:T[m][N]};
+}
+/* Master LP for patterns: min sum x_j s.t. A x >= d.
+   Dual: max d^T pi s.t. for each pattern j: sum_i a_ij pi_i <= 1. */
+function solveMaster(patterns,demands){
+  const M=patterns.map(p=>p.slice());
+  const b=patterns.map(()=>1);
+  const r=solveDualLP(demands,M,b);
+  return {pi:r.pi,x:r.x,obj:r.obj};
+}
+/* Unbounded knapsack pricing: max sum pi_i a_i s.t. sum l_i a_i <= L, a_i integer >= 0. Exact DP. */
+function priceKnapsack(lengths,pi,L){
+  const n=lengths.length;
+  const dp=new Array(L+1).fill(0),choice=new Array(L+1).fill(-1);
+  const usedAt=new Array(L+1).fill(0); /* tie-break: among max-value, prefer fuller rolls */
+  for(let cap=1;cap<=L;cap++){
+    let best=dp[cap-1],bestUsed=usedAt[cap-1],ch=-1;
+    for(let i=0;i<n;i++){const l=lengths[i];
+      if(l<=cap){const v=dp[cap-l]+pi[i],u=usedAt[cap-l]+l;
+        if(v>best+1e-15||(Math.abs(v-best)<=1e-15&&u>bestUsed)){
+          best=v;bestUsed=u;ch=i;}}}
+    dp[cap]=best;usedAt[cap]=bestUsed;choice[cap]=ch;
+  }
+  const counts=new Array(n).fill(0);let cap=L;
+  while(cap>0){const ch=choice[cap];
+    if(ch<0){cap--;continue;}
+    counts[ch]++;cap-=lengths[ch];}
+  let used=0;for(let i=0;i<n;i++)used+=counts[i]*lengths[i];
+  return {counts:counts,value:dp[L],used:used,waste:L-used};
+}
+function initialPatterns(lengths,L){
+  return lengths.map((l,i)=>{const p=new Array(lengths.length).fill(0);
+    p[i]=Math.floor(L/l);return p;});
+}
+function createProblem(L,lengths,demands){
+  if(lengths.some(l=>l>L))throw new Error("item longer than roll");
+  return {L:L,lengths:lengths.slice(),demands:demands.slice()};
+}
+function createState(problem){
+  const st={problem:problem,patterns:initialPatterns(problem.lengths,problem.L),
+    iter:0,converged:false,history:[],pi:null,x:null,lpObj:null,pricing:null,log:[]};
+  solveInto(st);
+  st.log.push("初始圖樣 "+st.patterns.length+" 種（單一規格塞滿），LP = "+st.lpObj.toFixed(4)+" 捲");
+  return st;
+}
+function solveInto(st){
+  const r=solveMaster(st.patterns,st.problem.demands);
+  st.pi=r.pi;st.x=r.x;st.lpObj=r.obj;
+  st.pricing=priceKnapsack(st.problem.lengths,st.pi,st.problem.L);
+  return st;
+}
+/* One column-generation round. Returns true if a pattern was added. */
+function stepCG(st){
+  if(st.converged)return false;
+  st.iter++;
+  const pr=st.pricing,rc=1-pr.value;
+  st.history.push({iter:st.iter,lpObj:st.lpObj,pricingValue:pr.value,reducedCost:rc});
+  if(rc>=-1e-9){
+    st.converged=true;
+    st.log.push("第 "+st.iter+" 輪定價：最佳 Σπᵢaᵢ = "+pr.value.toFixed(6)+" ≤ 1，無負 reduced cost 圖樣 → LP 已最佳。");
+    return false;
+  }
+  const dup=st.patterns.some(p=>p.every((v,i)=>v===pr.counts[i]));
+  if(dup){st.converged=true;
+    st.log.push("第 "+st.iter+" 輪：定價圖樣已存在（數值容差），停止。");
+    return false;}
+  st.patterns.push(pr.counts.slice());
+  st.log.push("第 "+st.iter+" 輪：加入圖樣 ["+pr.counts.join(", ")+"]（用長 "+pr.used+"/"+st.problem.L+
+    "，Σπᵢaᵢ = "+pr.value.toFixed(4)+"，reduced cost = "+rc.toFixed(4)+"）");
+  solveInto(st);
+  st.log.push("　→ 新 LP = "+st.lpObj.toFixed(4)+" 捲，π = ["+st.pi.map(v=>v.toFixed(4)).join(", ")+"]");
+  return true;
+}
+function runCG(st,maxIter){
+  let c=0;while(!st.converged&&c<(maxIter||200)){stepCG(st);c++;}
+  return st;
+}
+/* Integer heuristic: ceil the LP pattern usage. Honest label: not proven integer-optimal. */
+function integerSolution(st){
+  const rolls=st.x.map(v=>Math.ceil(v-1e-9));
+  const n=st.problem.lengths.length,produced=new Array(n).fill(0);
+  let total=0,usedLen=0;
+  rolls.forEach((r,j)=>{total+=r;
+    for(let i=0;i<n;i++){produced[i]+=r*st.patterns[j][i];
+      usedLen+=r*st.patterns[j][i]*st.problem.lengths[i];}});
+  const wasteLen=total*st.problem.L-usedLen;
+  return {rolls:rolls,total:total,produced:produced,
+    wasteRate:total>0?wasteLen/(total*st.problem.L):0,
+    feasible:produced.every((v,i)=>v>=st.problem.demands[i])};
+}
+const PRESETS={
+  classic:{L:100,lengths:[45,36,31,14],demands:[97,610,395,211]},
+  steel:{L:120,lengths:[58,47,39,26,17],demands:[140,220,310,180,260]},
+  small:{L:10,lengths:[6,4],demands:[5,7]},
+  tight:{L:60,lengths:[33,27,19,12],demands:[85,120,160,200]}
+};
+
+/* ============ UI ============ */
+const $=id=>document.getElementById(id);
+const COLORS=["#f59e0b","#38bdf8","#34d399","#fb7185","#a78bfa","#facc15"];
+let state=null;
+function ctx2d(id){try{const c=$(id);return c&&c.getContext?c.getContext("2d"):null;}catch(e){return null;}}
+function reset(){
+  const key=$("selPreset").value,scale=parseFloat($("rngScale").value);
+  $("vScale").textContent=scale.toFixed(1)+"×";
+  const p=PRESETS[key];
+  const demands=p.demands.map(d=>Math.max(1,Math.round(d*scale)));
+  state=createState(createProblem(p.L,p.lengths,demands));
+  $("status").textContent="就緒：捲長 L="+p.L+"，"+p.lengths.length+" 種規格，初始 LP = "+state.lpObj.toFixed(3)+" 捲。按單步進行定價。";
+  render();
+}
+function render(){
+  if(!state)return;
+  const prob=state.problem,intSol=integerSolution(state);
+  const tb=$("tblOrder").querySelector("tbody");
+  tb.innerHTML=prob.lengths.map((l,i)=>
+    "<tr><td><span style='color:"+COLORS[i%COLORS.length]+"'>■</span> 規格 "+(i+1)+"</td><td>"+l+
+    "</td><td>"+prob.demands[i]+"</td><td>"+(state.pi?state.pi[i].toFixed(4):"—")+
+    "</td><td>"+intSol.produced[i]+"</td></tr>").join("");
+  $("stIter").textContent=state.iter;
+  $("stPatterns").textContent=state.patterns.length;
+  $("stLP").textContent=state.lpObj.toFixed(3);
+  $("stPricing").textContent=state.pricing.value.toFixed(4);
+  $("stInt").textContent=intSol.total;
+  $("stCeil").textContent=Math.ceil(state.lpObj-1e-9);
+  $("stGap").textContent=(intSol.total-state.lpObj).toFixed(3);
+  $("stWaste").textContent=(intSol.wasteRate*100).toFixed(1)+"%";
+  $("log").textContent=state.log.join("\n");
+  $("log").scrollTop=$("log").scrollHeight;
+  drawPatterns(intSol);
+}
+function drawPatterns(intSol){
+  const c=ctx2d("chartPatterns");if(!c)return;
+  const W=720,H=340,prob=state.problem;
+  c.clearRect(0,0,W,H);c.font="12px system-ui";
+  const rows=state.patterns.length;
+  const rowH=Math.min(34,(H-30)/Math.max(1,rows));
+  const x0=64,x1=W-150,scale=(x1-x0)/prob.L;
+  state.patterns.forEach((p,j)=>{
+    const y=14+j*rowH;
+    c.fillStyle="#c9b48f";c.fillText("圖樣 "+(j+1),8,y+rowH*0.65);
+    let x=x0;
+    p.forEach((cnt,i)=>{for(let k=0;k<cnt;k++){
+      const w=prob.lengths[i]*scale;
+      c.fillStyle=COLORS[i%COLORS.length];
+      c.fillRect(x+0.5,y+2,Math.max(1,w-1),rowH-5);
+      if(w>20){c.fillStyle="#1c1409";c.fillText(String(prob.lengths[i]),x+4,y+rowH*0.65);}
+      x+=w;}});
+    c.fillStyle="#4a4a4a";c.fillRect(x+0.5,y+2,Math.max(0,x1-x-1),rowH-5);
+    c.strokeStyle="#4a3719";c.strokeRect(x0,y+2,x1-x0,rowH-5);
+    c.fillStyle="#f7ecd9";
+    c.fillText("x="+state.x[j].toFixed(2)+" ⌈x⌉="+intSol.rolls[j],x1+10,y+rowH*0.65);
+  });
+}
+function announce(){
+  if(state.converged){
+    const intSol=integerSolution(state);
+    $("status").textContent="✓ 欄生成收斂：LP 下界 "+state.lpObj.toFixed(4)+" 捲（⌈LP⌉ = "+
+      Math.ceil(state.lpObj-1e-9)+"），進位整數方案 "+intSol.total+" 捲，廢料率 "+
+      (intSol.wasteRate*100).toFixed(1)+"%。共產生 "+state.patterns.length+" 種圖樣。";
+  }else{
+    $("status").textContent="第 "+state.iter+" 輪完成：LP = "+state.lpObj.toFixed(4)+
+      " 捲，圖樣 "+state.patterns.length+" 種，下一個定價最佳值 Σπᵢaᵢ = "+state.pricing.value.toFixed(4)+"。";
+  }
+}
+$("btnStep").addEventListener("click",()=>{stepCG(state);render();announce();});
+$("btnRun").addEventListener("click",()=>{runCG(state,200);render();announce();});
+$("btnReset").addEventListener("click",reset);
+$("selPreset").addEventListener("change",reset);
+$("rngScale").addEventListener("input",()=>{$("vScale").textContent=parseFloat($("rngScale").value).toFixed(1)+"×";});
+reset();
+
+window.__app={solveDualLP:solveDualLP,solveMaster:solveMaster,priceKnapsack:priceKnapsack,
+  initialPatterns:initialPatterns,createProblem:createProblem,createState:createState,
+  stepCG:stepCG,runCG:runCG,integerSolution:integerSolution,PRESETS:PRESETS,
+  getState:()=>state};
+</script>
+</body>
+</html>
